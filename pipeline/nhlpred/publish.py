@@ -1,13 +1,13 @@
 """Push the day's fitted model and a model card to the Hugging Face Hub.
 
-Run: python -m nhlpred.publish   (needs HF_TOKEN; exits quietly without it)
+Run: python -m nhlpred.publish   (needs HF_TOKEN or a saved `hf auth login`; exits quietly without either)
 """
 from __future__ import annotations
 
 import os
 
 import joblib
-from huggingface_hub import HfApi
+from huggingface_hub import HfApi, get_token
 
 from .daily import ARTIFACTS
 
@@ -39,9 +39,9 @@ Features: {features}
 
 
 def main() -> None:
-    token = os.environ.get("HF_TOKEN")
+    token = os.environ.get("HF_TOKEN") or get_token()  # env var in CI, saved login locally
     if not token:
-        print("HF_TOKEN not set; skipping publish")
+        print("no Hugging Face token; skipping publish")
         return
     art = joblib.load(ARTIFACTS / "model.joblib")
     api = HfApi(token=token)
