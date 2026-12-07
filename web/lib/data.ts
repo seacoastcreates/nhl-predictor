@@ -45,7 +45,9 @@ const GAME_COLS = sql`
 const ll = (p: ReturnType<typeof sql>) =>
   sql`-avg(CASE WHEN home_win THEN ln(${p}) ELSE ln(1 - ${p}) END)`;
 
-async function record(source: "live" | "backtest"): Promise<Record> {
+type Where = postgres.Fragment;
+
+async function record(where: Where): Promise<Record> {
   const [r] = await sql<Record[]>`
     SELECT count(*)::int AS n,
            avg(((p_home > 0.5) = home_win)::int)::float AS accuracy,
@@ -55,7 +57,7 @@ async function record(source: "live" | "backtest"): Promise<Record> {
            (${ll(sql`market_p_home`)} FILTER (WHERE market_p_home IS NOT NULL))::float AS market_ll,
            (avg(((market_p_home > 0.5) = home_win)::int) FILTER (WHERE market_p_home IS NOT NULL))::float AS market_acc,
            (avg(((p_home > 0.5) = home_win)::int) FILTER (WHERE market_p_home IS NOT NULL))::float AS model_acc_mkt
-    FROM predictions WHERE home_win IS NOT NULL AND source = ${source}`;
+    FROM predictions WHERE home_win IS NOT NULL AND ${where}`;
   return r;
 }
 
@@ -74,8 +76,8 @@ export async function getDashboard() {
     sql<Game[]>`
       SELECT ${GAME_COLS} FROM predictions WHERE home_win IS NOT NULL
       ORDER BY start_utc DESC, game_id DESC LIMIT 12`,
-    record("live"),
-    record("backtest"),
+    record(sql`source = 'live'`),
+    record(sql`source = 'backtest'`),
     sql<SeasonRow[]>`
       SELECT season, count(*)::int AS n,
              ${ll(sql`p_home`)}::float AS model,
@@ -95,4 +97,46 @@ export async function getDashboard() {
 
   return { slate: [...slate], recent: [...recent], live, backtest, seasons: [...seasons],
            calibration: [...calibration], run: runs[0] ?? null };
+}
+
+export const HISTORY_PAGE_SIZE = 50;
+export type HistoryFilter = { source: "live" | "backtest" | null; season: number | null; team: string | null; page: number };
+
+/** Every locked prediction (the game has started), newest first, with the record for the same filter. */
+export async function getHistory(f: HistoryFilter) {
+  "use cache";
+  cacheLife("minutes");
+
+  const where = sql`start_utc <= now()
+    ${f.source ? sql`AND source = ${f.source}` : sql``}
+    ${f.season ? sql`AND season = ${f.season}` : sql``}
+    ${f.team ? sql`AND (home = ${f.team} OR away = ${f.team})` : sql``}`;
+
+  const [rows, counts, rec, seasons, teams] = await Promise.all([
+    sql<Game[]>`
+      SELECT ${GAME_COLS} FROM predictions WHERE ${where}
+      ORDER BY start_utc DESC, game_id DESC
+      LIMIT ${HISTORY_PAGE_SIZE} OFFSET ${(f.page - 1) * HISTORY_PAGE_SIZE}`,
+    sql<{ total: number }[]>`SELECT count(*)::int AS total FROM predictions WHERE ${where}`,
+    record(where),
+    sql<{ season: number }[]>`SELECT DISTINCT season FROM predictions ORDER BY season DESC`,
+    sql<{ team: string }[]>`SELECT DISTINCT home AS team FROM predictions ORDER BY 1`,
+  ]);
+
+  return { rows: [...rows], total: counts[0].total, record: rec,
+           seasons: seasons.map((r) => r.season), teams: teams.map((r) => r.team) };
+}
+
+export type ModelRun = { run_at: string; n_train: number; trained_through: string; coefficients: { [k: string]: number } };
+
+/** The most recent training run, with the fitted weights. */
+export async function getModelRun(): Promise<ModelRun | null> {
+  "use cache";
+  cacheLife("minutes");
+
+  const rows = await sql<ModelRun[]>`
+    SELECT to_char(run_at AT TIME ZONE 'America/New_York', 'Mon FMDD, FMHH12:MI AM') AS run_at,
+           n_train, to_char(trained_through, 'Mon FMDD, YYYY') AS trained_through, coefficients
+    FROM model_runs ORDER BY id DESC LIMIT 1`;
+  return rows[0] ? { ...rows[0] } : null;
 }

@@ -1,28 +1,8 @@
 import { Suspense } from "react";
 import { getDashboard, type Game, type Record } from "@/lib/data";
+import Link from "next/link";
 import { CalibrationChart, SeasonChart } from "./charts";
-
-const REPO = "https://github.com/seacoastcreates/nhl-predictor";
-const DATASET = "https://huggingface.co/datasets/jjerlee/nhl-analytics";
-
-const pct = (v: number, d = 0) => `${(v * 100).toFixed(d)}%`;
-const longDate = (iso: string) =>
-  new Date(`${iso}T12:00:00Z`).toLocaleDateString("en-US", { timeZone: "UTC", weekday: "long", month: "long", day: "numeric" });
-const shortDate = (iso: string) =>
-  new Date(`${iso}T12:00:00Z`).toLocaleDateString("en-US", { timeZone: "UTC", month: "short", day: "numeric" });
-
-function Verdict({ g }: { g: Game }) {
-  if (g.home_win === null) return null;
-  const hit = g.p_home > 0.5 === g.home_win;
-  return (
-    <span className="inline-flex items-center gap-1 text-xs font-medium">
-      <span aria-hidden className={`inline-grid size-4 place-items-center rounded-full text-[10px] text-white ${hit ? "bg-good" : "bg-critical"}`}>
-        {hit ? "✓" : "✕"}
-      </span>
-      {hit ? "Correct" : "Missed"}
-    </span>
-  );
-}
+import { DATASET, REPO, ResultsTable, Section, Tile, Verdict, longDate, pct } from "./ui";
 
 function GameCard({ g }: { g: Game }) {
   const pAway = 1 - g.p_home;
@@ -73,16 +53,6 @@ function GameCard({ g }: { g: Game }) {
   );
 }
 
-function Tile({ label, value, note }: { label: string; value: string; note: string }) {
-  return (
-    <div className="rounded-xl border border-line bg-surface p-4">
-      <div className="text-xs text-ink-2">{label}</div>
-      <div className="tnum mt-1 text-2xl font-semibold tracking-tight">{value}</div>
-      <div className="mt-1 text-xs text-ink-2">{note}</div>
-    </div>
-  );
-}
-
 function LiveTiles({ r }: { r: Record }) {
   if (r.n === 0) {
     return (
@@ -99,16 +69,6 @@ function LiveTiles({ r }: { r: Record }) {
       <Tile label="Market, same games" value={r.market_ll === null ? "n/a" : r.market_ll.toFixed(4)}
         note={r.n_market ? `Model ${r.model_ll_mkt!.toFixed(4)} on the ${r.n_market} games with a price` : "No pre-game prices captured yet"} />
     </div>
-  );
-}
-
-function Section({ title, sub, children }: { title: string; sub?: string; children: React.ReactNode }) {
-  return (
-    <section className="mt-12">
-      <h2 className="text-lg font-semibold tracking-tight">{title}</h2>
-      {sub && <p className="mt-1 max-w-2xl text-sm text-ink-2">{sub}</p>}
-      <div className="mt-4">{children}</div>
-    </section>
   );
 }
 
@@ -164,35 +124,10 @@ async function Dashboard() {
       </Section>
 
       <Section title="Most recent results">
-        <div className="overflow-x-auto rounded-xl border border-line bg-surface">
-          <table className="tnum w-full min-w-[560px] text-sm">
-            <thead className="text-left text-xs text-ink-2">
-              <tr className="border-b border-line">
-                {["Date", "Game", "Score", "Model pick", "Market", "Result", "Source"].map((h) => (
-                  <th key={h} className="px-4 py-2.5 font-medium">{h}</th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {d.recent.map((g) => {
-                const homePick = g.p_home > 0.5;
-                return (
-                  <tr key={g.game_id} className="border-b border-line last:border-0">
-                    <td className="px-4 py-2.5 text-ink-2">{shortDate(g.game_date)}</td>
-                    <td className="px-4 py-2.5">{g.away} @ {g.home}</td>
-                    <td className="px-4 py-2.5">{g.away_score}-{g.home_score}{g.overtime ? " OT" : ""}</td>
-                    <td className="px-4 py-2.5">{homePick ? g.home : g.away} {pct(homePick ? g.p_home : 1 - g.p_home)}</td>
-                    <td className="px-4 py-2.5 text-ink-2">
-                      {g.market_p_home === null ? "n/a" : `${g.market_p_home > 0.5 ? g.home : g.away} ${pct(Math.max(g.market_p_home, 1 - g.market_p_home))}`}
-                    </td>
-                    <td className="px-4 py-2.5"><Verdict g={g} /></td>
-                    <td className="px-4 py-2.5 text-ink-2">{g.source === "live" ? "Live" : "Backtest"}</td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
+        <ResultsTable games={d.recent} />
+        <p className="mt-3 text-sm">
+          <Link className="font-medium text-model hover:underline" href="/history">See every prediction →</Link>
+        </p>
       </Section>
     </>
   );
@@ -200,10 +135,9 @@ async function Dashboard() {
 
 export default function Home() {
   return (
-    <main className="mx-auto w-full max-w-5xl px-5 pb-20 pt-12">
+    <main className="mx-auto w-full max-w-5xl px-5 pb-20 pt-10">
       <header>
-        <div className="text-sm font-semibold tracking-tight text-model">Open Net</div>
-        <h1 className="mt-2 max-w-3xl text-3xl font-semibold tracking-tight sm:text-4xl">
+        <h1 className="max-w-3xl text-3xl font-semibold tracking-tight sm:text-4xl">
           NHL win probabilities, published before every game and scored in public.
         </h1>
         <p className="mt-3 max-w-2xl text-ink-2">
@@ -240,7 +174,9 @@ export default function Home() {
         </div>
         <p className="mt-6 text-sm text-ink-2">
           Hockey is the closest major sport to a coin flip, so a good model lands near 59% and nobody reliably beats the market.
-          This is a forecasting project, not betting advice. <a className="underline" href={REPO}>Source on GitHub</a>.
+          This is a forecasting project, not betting advice.{" "}
+          <Link className="underline" href="/model">Read the full model explanation</Link> or see the{" "}
+          <a className="underline" href={REPO}>source on GitHub</a>.
         </p>
       </Section>
     </main>
