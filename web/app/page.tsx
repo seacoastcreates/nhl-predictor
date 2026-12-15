@@ -11,6 +11,8 @@ function GameCard({ g }: { g: Game }) {
   const mktAway = g.market_p_home === null ? null : 1 - g.market_p_home;
   const mktFav = g.market_p_home === null ? null : g.market_p_home > 0.5 ? g.home : g.away;
   const mktP = g.market_p_home === null ? null : Math.max(g.market_p_home, 1 - g.market_p_home);
+  const kal = g.kalshi_p_home;
+  const kalFav = kal === null ? null : kal > 0.5 ? g.home : g.away;
 
   const Team = ({ abbr, p, pick, score, align }: { abbr: string; p: number; pick: boolean; score: number | null; align: "left" | "right" }) => (
     <div className={align === "right" ? "text-right" : ""}>
@@ -41,12 +43,22 @@ function GameCard({ g }: { g: Game }) {
         {mktAway !== null && (
           <div className="absolute top-0 h-[18px] w-0.5 -translate-x-1/2 rounded bg-market" style={{ left: pct(mktAway, 1) }} aria-hidden />
         )}
+        {kal !== null && (
+          <div className="absolute top-[9px] size-2 -translate-x-1/2 rounded-full bg-kalshi ring-2 ring-surface" style={{ left: pct(1 - kal, 1) }} aria-hidden />
+        )}
       </div>
-      <div className="mt-2 flex items-center gap-1.5 text-xs text-ink-2">
+      <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-ink-2">
         {mktFav ? (
-          <><span aria-hidden className="inline-block h-3 w-0.5 rounded bg-market" />Market: {mktFav} {pct(mktP!)}</>
+          <span className="inline-flex items-center gap-1.5">
+            <span aria-hidden className="inline-block h-3 w-0.5 rounded bg-market" />Market: {mktFav} {pct(mktP!)}
+          </span>
         ) : (
           <span>Market price not posted yet</span>
+        )}
+        {kal !== null && (
+          <span className="inline-flex items-center gap-1.5">
+            <span aria-hidden className="inline-block size-2 rounded-full bg-kalshi" />Kalshi: {kalFav} {pct(Math.max(kal, 1 - kal))}
+          </span>
         )}
       </div>
     </article>
@@ -85,7 +97,7 @@ async function Dashboard() {
 
       <Section
         title={d.slate.length ? `${slateDone ? "Latest slate" : "Next slate"}: ${longDate(d.slate[0].game_date)}` : "Next slate"}
-        sub="The blue side is the model's pick and the bar shows its win probability. The orange tick marks where the betting market puts the same game. Predictions lock at puck drop.">
+        sub="The blue side is the model's pick and the bar shows its win probability. The orange tick marks where the betting market puts the same game, and on game day a purple dot shows the Kalshi prediction market. Predictions lock at puck drop.">
         {d.slate.length ? (
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
             {d.slate.map((g) => <GameCard key={g.game_id} g={g} />)}

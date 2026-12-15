@@ -132,7 +132,9 @@ export default function ModelPage() {
           Results and shot-quality statistics come from the open <a href={DATASET}>jjerlee/nhl-analytics</a> dataset on Hugging
           Face, which refreshes once a day. The schedule and the most recent scores come from the NHL&apos;s public API, so
           ratings and rest days stay current between dataset updates. Pre-game moneylines come from the same dataset and from
-          the NHL&apos;s partner odds feed.
+          the NHL&apos;s partner odds feed. On game day the slate also shows the price on Kalshi, a prediction market, once that
+          game has traded at least 1,000 contracts and both teams are quoted within two cents. It is stored separately and does
+          not count toward the model-versus-market record.
         </p>
         <p>
           Two things in the data needed care. About one in six odds rows was captured after puck drop, and those in-game prices

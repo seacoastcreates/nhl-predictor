@@ -13,6 +13,7 @@ export type Game = {
   away: string;
   p_home: number;
   market_p_home: number | null;
+  kalshi_p_home: number | null;
   home_score: number | null;
   away_score: number | null;
   overtime: boolean | null;
@@ -38,7 +39,7 @@ export type CalRow = { predicted: number; actual: number; n: number };
 const GAME_COLS = sql`
   game_id::text, to_char(game_date, 'YYYY-MM-DD') AS game_date,
   to_char(start_utc AT TIME ZONE 'America/New_York', 'FMHH12:MI AM') AS time_et,
-  home, away, p_home, market_p_home, home_score, away_score, overtime, home_win,
+  home, away, p_home, market_p_home, kalshi_p_home, home_score, away_score, overtime, home_win,
   start_utc <= now() AS started, source`;
 
 // Log loss of the home-win probability column `p` against the result.

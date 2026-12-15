@@ -10,6 +10,7 @@
   --text-secondary: #666666;
   --series-1: #257de0; /* model */
   --series-2: #f47230; /* market */
+  --series-3: #7a52cc; /* Kalshi */
   --muted-mark: #9a9a94; /* baseline / reference */
   --good: #0aac23;
   --critical: #dc3c3d;
@@ -26,6 +27,7 @@
     --text-secondary: #9c9c9c;
     --series-1: #338ced;
     --series-2: #e76624;
+    --series-3: #a48af0;
     --muted-mark: #777777;
   }
 }
@@ -39,6 +41,7 @@
   --color-ink-2: var(--text-secondary);
   --color-model: var(--series-1);
   --color-market: var(--series-2);
+  --color-kalshi: var(--series-3);
   --color-muted-mark: var(--muted-mark);
   --color-good: var(--good);
   --color-critical: var(--critical);

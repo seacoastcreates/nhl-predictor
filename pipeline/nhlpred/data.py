@@ -12,10 +12,16 @@ import requests
 DATASET = "jjerlee/nhl-analytics"
 HF_URL = f"https://huggingface.co/datasets/{DATASET}/resolve/main/data/{{name}}.parquet"
 NHL_API = "https://api-web.nhle.com/v1"
+KALSHI_API = "https://api.elections.kalshi.com/trade-api/v2"
+KALSHI_SERIES = "KXNHLGAME"  # one event per game, one yes/no market per team
 RAW_DIR = Path(os.environ.get("NHLPRED_DATA_DIR", Path(__file__).resolve().parents[2] / "data" / "raw"))
 
 # Franchises that changed abbreviation; ratings and form carry over.
 FRANCHISE = {"PHX": "UTA", "ARI": "UTA"}
+# Kalshi's team codes where they differ from the NHL's.
+KALSHI_TEAM = {"LA": "LAK", "NJ": "NJD", "SJ": "SJS", "TB": "TBL"}
+KALSHI_MAX_SPREAD = 0.02  # dollars, per team market
+KALSHI_MIN_VOLUME = 1000  # contracts traded across the game's two markets
 
 _session = requests.Session()
 _session.headers["User-Agent"] = "nhlpred/0.1"
@@ -175,3 +181,78 @@ def load_live_market() -> pd.DataFrame:
               .agg(market_p_home=("market_p_home", "mean"), market_quoted_utc=("market_quoted_utc", "max"),
                    market_books=("market_books", lambda s: ",".join(sorted(set(s)))))
               .reset_index())
+
+
+def _kalshi_markets() -> list[dict]:
+    rows, cursor = [], ""
+    while True:
+        params = {"series_ticker": KALSHI_SERIES, "status": "open", "limit": 1000}
+        if cursor:
+            params["cursor"] = cursor
+        r = _session.get(f"{KALSHI_API}/markets", params=params, timeout=30)
+        r.raise_for_status()
+        d = r.json()
+        rows += d.get("markets", [])
+        cursor = d.get("cursor")
+        if not cursor or not d.get("markets"):
+            return rows
+
+
+def kalshi_prices(markets: list[dict], games: pd.DataFrame, quoted: pd.Timestamp) -> pd.DataFrame:
+    """Home-win probability per game from Kalshi's two team markets.
+
+    Each market's price is the midpoint of its best yes bid and ask; the two
+    midpoints are scaled to sum to one. A game is skipped unless both markets are
+    quoted within KALSHI_MAX_SPREAD and the pair has traded KALSHI_MIN_VOLUME
+    contracts, which in practice means game day: earlier than that the quote is
+    a market maker's and nobody has traded against it. Kalshi keeps trading
+    during the game, so only games that have not started are priced.
+    """
+    cols = ["game_id", "kalshi_p_home", "kalshi_quoted_utc"]
+    by_event: dict[tuple, dict[str, dict]] = {}
+    for m in markets:
+        parts = m.get("ticker", "").split("-")  # KXNHLGAME-26DEC15CARCBJ-CAR
+        if len(parts) != 3:
+            continue
+        try:
+            day = pd.to_datetime(parts[1][:7], format="%y%b%d").date()
+        except ValueError:
+            continue
+        by_event.setdefault((day, parts[1]), {})[KALSHI_TEAM.get(parts[2], parts[2])] = m
+
+    def num(m, key):
+        try:
+            return float(m.get(key))
+        except (TypeError, ValueError):
+            return float("nan")
+
+    rows = []
+    for g in games.itertuples():
+        if quoted >= g.start_utc:
+            continue
+        pair = next((t for (day, _), t in by_event.items()
+                     if day == g.game_date and set(t) == {g.home, g.away}), None)
+        if pair is None:
+            continue
+        mid, volume, ok = {}, 0.0, True
+        for team, m in pair.items():
+            bid, ask = num(m, "yes_bid_dollars"), num(m, "yes_ask_dollars")
+            if not (0 < bid < ask < 1 and ask - bid <= KALSHI_MAX_SPREAD + 1e-9):
+                ok = False
+            mid[team] = (bid + ask) / 2
+            volume += num(m, "volume_fp")
+        total = mid[g.home] + mid[g.away]
+        if not ok or not volume >= KALSHI_MIN_VOLUME or not 0.95 < total < 1.05:
+            continue
+        rows.append({"game_id": int(g.game_id), "kalshi_p_home": mid[g.home] / total, "kalshi_quoted_utc": quoted})
+    return pd.DataFrame(rows, columns=cols)
+
+
+def load_kalshi_market(schedule: pd.DataFrame, day: date) -> pd.DataFrame:
+    """Kalshi's price for each of the day's games that has not started yet."""
+    games = schedule[schedule["game_date"] == day] if not schedule.empty else schedule
+    try:
+        markets = _kalshi_markets()
+    except (requests.RequestException, ValueError):
+        markets = []
+    return kalshi_prices(markets, games, pd.Timestamp.now(tz="UTC"))

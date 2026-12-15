@@ -86,6 +86,22 @@ def set_market(conn, market: pd.DataFrame) -> int:
     return n
 
 
+def set_kalshi(conn, kalshi: pd.DataFrame) -> int:
+    """Attach the latest pre-game Kalshi price to unsettled live predictions."""
+    sql = """
+    UPDATE predictions SET kalshi_p_home = %s, kalshi_quoted_utc = %s
+    WHERE game_id = %s AND source = 'live' AND home_win IS NULL AND %s < start_utc
+    """
+    n = 0
+    with conn.cursor() as cur:
+        for r in kalshi.itertuples():
+            q = r.kalshi_quoted_utc.to_pydatetime()
+            cur.execute(sql, (float(r.kalshi_p_home), q, int(r.game_id), q))
+            n += cur.rowcount
+    conn.commit()
+    return n
+
+
 def settle(conn, finals: pd.DataFrame) -> int:
     sql = """
     UPDATE predictions SET home_score = %s, away_score = %s, overtime = %s, home_win = %s, settled_at = now()

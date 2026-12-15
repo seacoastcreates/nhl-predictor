@@ -17,6 +17,8 @@ GitHub Actions (4 runs a day)            Neon Postgres            Next.js on Ver
 
 - `pipeline/nhlpred/data.py` loads the [jjerlee/nhl-analytics](https://huggingface.co/datasets/jjerlee/nhl-analytics)
   dataset (MIT), the NHL schedule API and the pre-game moneyline.
+  It also reads Kalshi's public API for the day's games (`load_kalshi_market`); that
+  price is shown on the slate and stored in its own column, apart from the moneyline.
 - `pipeline/nhlpred/features.py` builds pre-game features: margin-adjusted Elo, rolling
   10- and 40-game form (goal difference, expected-goal share, high-danger share,
   goaltending above expected), rest and back-to-backs.

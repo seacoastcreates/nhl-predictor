@@ -1,4 +1,4 @@
-"""The scheduled job: settle, retrain, predict, record the market price.
+"""The scheduled job: settle, retrain, predict, record the market and Kalshi prices.
 
 Run: python -m nhlpred.daily            (needs DATABASE_URL)
      python -m nhlpred.daily --seed     (first run: also load the backtest history)
@@ -87,8 +87,10 @@ def main() -> None:
     n_settled = db.settle(conn, finals)
     n_pred = db.upsert_predictions(conn, todo, "live", model.MODEL_VERSION)
     n_market = db.set_market(conn, data.load_market()) + db.set_market(conn, data.load_live_market())
+    n_kalshi = db.set_kalshi(conn, data.load_kalshi_market(schedule, today))
     db.log_run(conn, model.MODEL_VERSION, len(train), trained_through, n_pred, n_settled, coefs)
-    print(f"settled {n_settled}, wrote {n_pred} predictions, attached {n_market} market prices")
+    print(f"settled {n_settled}, wrote {n_pred} predictions, attached {n_market} market prices"
+          f" and {n_kalshi} Kalshi prices")
     conn.close()
 
 

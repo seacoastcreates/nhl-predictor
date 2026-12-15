@@ -19,6 +19,9 @@ CREATE TABLE IF NOT EXISTS predictions (
   home_win           boolean,
   settled_at         timestamptz
 );
+-- Kalshi's price for the same game, kept apart from the sportsbook line above.
+ALTER TABLE predictions ADD COLUMN IF NOT EXISTS kalshi_p_home double precision;
+ALTER TABLE predictions ADD COLUMN IF NOT EXISTS kalshi_quoted_utc timestamptz;
 CREATE INDEX IF NOT EXISTS predictions_start_idx ON predictions (start_utc);
 CREATE INDEX IF NOT EXISTS predictions_date_idx ON predictions (game_date);
 
