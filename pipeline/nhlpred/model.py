@@ -11,7 +11,18 @@ from sklearn.preprocessing import StandardScaler
 
 from .features import FEATURES
 
-MODEL_VERSION = "logit-v1"
+MODEL_VERSION = "logit-v2"  # v2 adds roster_diff, the strength of the expected lineup
+
+# Features grouped into the reasons shown beside each pick.
+GROUPS = {
+    "rating": ["elo_diff"],
+    "form10": [f"{s}_10_diff" for s in ("gd", "xgd", "xg_share", "hd_share", "win")],
+    "form40": [f"{s}_40_diff" for s in ("gd", "xgd", "xg_share", "hd_share", "win")],
+    "goalie": ["gsax_10_diff", "gsax_40_diff"],
+    "rest": ["rest_diff", "home_b2b", "away_b2b"],
+    "lineup": ["roster_diff"],
+    "home": ["playoff", "season_progress"],  # plus the intercept: what home ice is worth
+}
 
 
 def make_model(kind: str):
@@ -40,6 +51,24 @@ def fit(kind: str, train: pd.DataFrame):
 
 def predict(kind: str, model, df: pd.DataFrame) -> np.ndarray:
     return model.predict_proba(df[columns(kind)])[:, 1]
+
+
+def explain(model, df: pd.DataFrame) -> list[dict]:
+    """Why each game got its number: the log-odds each group of inputs adds for the home team.
+
+    Works on the shipped logistic model only. The parts sum to the model's
+    log-odds, so nothing is left unexplained.
+    """
+    x = model[:-1].transform(df[list(FEATURES)])
+    logit = model.named_steps["logisticregression"]
+    parts = x * logit.coef_[0]
+    col = {f: i for i, f in enumerate(FEATURES)}
+    out = []
+    for row in parts:
+        d = {g: float(sum(row[col[f]] for f in fs)) for g, fs in GROUPS.items()}
+        d["home"] += float(logit.intercept_[0])
+        out.append({g: round(v, 4) for g, v in d.items()})
+    return out
 
 
 def metrics(y: np.ndarray, p: np.ndarray) -> dict:

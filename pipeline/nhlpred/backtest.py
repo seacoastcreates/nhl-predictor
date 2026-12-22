@@ -21,7 +21,7 @@ KINDS = ("elo", "logit", "gbm")
 
 def run() -> dict:
     games = data.load_games()
-    feats = build_features(games)
+    feats = build_features(games, data.load_skaters())
     feats = feats[feats["home_gd_10"].notna() & feats["away_gd_10"].notna()]
     seasons = sorted(s for s in feats["season"].unique() if s >= FIRST_TEST_SEASON)
 

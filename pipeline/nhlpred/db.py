@@ -28,10 +28,10 @@ def upsert_predictions(conn, df: pd.DataFrame, source: str, model_version: str) 
     """Insert or refresh predictions. Rows whose game has started are left alone."""
     sql = """
     INSERT INTO predictions (game_id, season, game_type, game_date, start_utc, home, away,
-                             p_home, elo_diff, model_version, source, predicted_at)
-    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, now())
+                             p_home, elo_diff, model_version, source, predicted_at, drivers)
+    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, now(), %s)
     ON CONFLICT (game_id) DO UPDATE SET
-      p_home = EXCLUDED.p_home, elo_diff = EXCLUDED.elo_diff,
+      p_home = EXCLUDED.p_home, elo_diff = EXCLUDED.elo_diff, drivers = EXCLUDED.drivers,
       model_version = EXCLUDED.model_version, predicted_at = EXCLUDED.predicted_at,
       start_utc = EXCLUDED.start_utc, game_date = EXCLUDED.game_date
     WHERE predictions.source = 'live' AND predictions.start_utc > now() AND predictions.home_win IS NULL
@@ -41,7 +41,8 @@ def upsert_predictions(conn, df: pd.DataFrame, source: str, model_version: str) 
         for r in df.itertuples():
             cur.execute(sql, (int(r.game_id), int(r.season), int(r.game_type), r.game_date,
                               r.start_utc.to_pydatetime(), r.home, r.away, float(r.p_home),
-                              _n(r.elo_diff), model_version, source))
+                              _n(r.elo_diff), model_version, source,
+                              json.dumps(r.drivers) if isinstance(getattr(r, "drivers", None), dict) else None))
             n += cur.rowcount
     conn.commit()
     return n
@@ -62,6 +63,28 @@ def seed_backtest(conn, df: pd.DataFrame, model_version: str) -> int:
     with conn.cursor() as cur:
         cur.executemany(sql, rows)
         n = cur.rowcount
+    conn.commit()
+    return n
+
+
+def backtest_version(conn):
+    """The model version the stored backtest rows were made with, or None if there are none."""
+    row = conn.execute("SELECT max(model_version) FROM predictions WHERE source = 'backtest'").fetchone()
+    return row[0]
+
+
+def refresh_backtest(conn, df: pd.DataFrame, model_version: str) -> int:
+    """Replace the probabilities on existing backtest rows after a model change.
+
+    Only rows already labelled backtest are updated; none are added, so a game
+    that was predicted live keeps its live row.
+    """
+    sql = "UPDATE predictions SET p_home = %s, model_version = %s WHERE game_id = %s AND source = 'backtest'"
+    rows = [(float(r.p_logit), model_version, int(r.game_id)) for r in df.itertuples()]
+    with conn.cursor() as cur:
+        cur.executemany(sql, rows)
+        n = cur.rowcount
+    conn.execute("UPDATE predictions SET model_version = %s WHERE source = 'backtest'", (model_version,))
     conn.commit()
     return n
 

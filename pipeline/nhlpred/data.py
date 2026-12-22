@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import os
+import re
+import unicodedata
 from datetime import date, timedelta
 from pathlib import Path
 
@@ -27,7 +29,7 @@ _session = requests.Session()
 _session.headers["User-Agent"] = "nhlpred/0.1"
 
 
-def download(names=("games", "odds")) -> None:
+def download(names=("games", "odds", "player_box")) -> None:
     RAW_DIR.mkdir(parents=True, exist_ok=True)
     for name in names:
         r = _session.get(HF_URL.format(name=name), timeout=120)
@@ -52,6 +54,68 @@ def load_games() -> pd.DataFrame:
         "xg_for", "xg_against", "hdcf_for", "hdcf_against", "gsax_for", "gsax_against",
     ]
     return g[keep].sort_values(["start_utc", "game_id"]).reset_index(drop=True)
+
+
+def load_skaters() -> pd.DataFrame:
+    """One row per skater per game: who dressed and how many points they had.
+
+    The dataset has no player rows for 2023-24, so that season's games carry no
+    lineup information.
+    """
+    cols = ["game_id", "team", "player_id", "player_name", "position", "points"]
+    p = pd.read_parquet(RAW_DIR / "player_box.parquet", columns=cols)
+    p = p[p["position"] != "G"].drop(columns="position")
+    p["team"] = p["team"].replace(FRANCHISE)
+    p["points"] = p["points"].fillna(0.0)
+    return p.reset_index(drop=True)
+
+
+def player_key(name: str) -> str:
+    """'R. Poehling' and 'r poehling' both become 'r poehling', accents removed."""
+    plain = unicodedata.normalize("NFKD", name or "").encode("ascii", "ignore").decode()
+    return re.sub(r"[^a-z ]", "", plain.lower().replace("-", " ")).strip()
+
+
+ESPN_INJURIES = "https://site.api.espn.com/apis/site/v2/sports/hockey/nhl/injuries"
+ESPN_TEAM = {
+    "Anaheim Ducks": "ANA", "Boston Bruins": "BOS", "Buffalo Sabres": "BUF", "Calgary Flames": "CGY",
+    "Carolina Hurricanes": "CAR", "Chicago Blackhawks": "CHI", "Colorado Avalanche": "COL",
+    "Columbus Blue Jackets": "CBJ", "Dallas Stars": "DAL", "Detroit Red Wings": "DET", "Edmonton Oilers": "EDM",
+    "Florida Panthers": "FLA", "Los Angeles Kings": "LAK", "Minnesota Wild": "MIN", "Montreal Canadiens": "MTL",
+    "Nashville Predators": "NSH", "New Jersey Devils": "NJD", "New York Islanders": "NYI", "New York Rangers": "NYR",
+    "Ottawa Senators": "OTT", "Philadelphia Flyers": "PHI", "Pittsburgh Penguins": "PIT", "San Jose Sharks": "SJS",
+    "Seattle Kraken": "SEA", "St. Louis Blues": "STL", "Tampa Bay Lightning": "TBL", "Toronto Maple Leafs": "TOR",
+    "Utah Mammoth": "UTA", "Utah Hockey Club": "UTA", "Vancouver Canucks": "VAN", "Vegas Golden Knights": "VGK",
+    "Washington Capitals": "WSH", "Winnipeg Jets": "WPG",
+}
+# Day-to-day players often dress, so only these count as unavailable.
+ESPN_OUT = {"Out", "Injured Reserve", "Suspension"}
+
+
+def injuries_out(payload: dict) -> dict[str, set[str]]:
+    """Team abbreviation -> player keys reported out, from ESPN's injury report."""
+    out: dict[str, set[str]] = {}
+    for t in payload.get("injuries", []):
+        team = ESPN_TEAM.get(t.get("displayName", ""))
+        if not team:
+            continue
+        for i in t.get("injuries", []):
+            a = i.get("athlete") or {}
+            name = a.get("shortName") or " ".join(x for x in ((a.get("firstName") or "")[:1], a.get("lastName")) if x)
+            if i.get("status") in ESPN_OUT and name:
+                out.setdefault(team, set()).add(player_key(name))
+    return out
+
+
+def load_injuries() -> dict[str, set[str]]:
+    """Players reported out today. Empty when the report cannot be read: the lineup
+    then falls back to whoever dressed last game."""
+    try:
+        r = _session.get(ESPN_INJURIES, timeout=30)
+        r.raise_for_status()
+        return injuries_out(r.json())
+    except (requests.RequestException, ValueError):
+        return {}
 
 
 def american_to_prob(odds: pd.Series) -> np.ndarray:

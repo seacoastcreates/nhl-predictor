@@ -16,7 +16,7 @@ concurrency:
 jobs:
   run:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -40,6 +40,27 @@ jobs:
         # once a day (the 15:00 UTC hour), or on a manual run
         run: |
           if [ "$EVENT" = workflow_dispatch ] || [ "$(date -u +%H)" = 15 ]; then python -m nhlpred.publish; fi
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Email the slate to subscribers
+        # Once per game day, between 10 AM and 3 PM Eastern. The script checks
+        # the hour, the schedule and whether the day's email already went out.
+        continue-on-error: true
+        working-directory: web
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
+          RESEND_SLATE_FROM: ${{ secrets.RESEND_SLATE_FROM }}
+          RESEND_SLATE_SEGMENT_ID: ${{ secrets.RESEND_SLATE_SEGMENT_ID }}
+        run: |
+          hour=$(TZ=America/New_York date +%-H)
+          if [ "$hour" -ge 10 ] && [ "$hour" -le 15 ]; then
+            npm ci --ignore-scripts --no-audit --no-fund
+            node scripts/send-slate.mjs
+          fi
       - name: Refresh the site's cached page
         if: always()
         run: |

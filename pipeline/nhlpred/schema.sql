@@ -22,6 +22,9 @@ CREATE TABLE IF NOT EXISTS predictions (
 -- Kalshi's price for the same game, kept apart from the sportsbook line above.
 ALTER TABLE predictions ADD COLUMN IF NOT EXISTS kalshi_p_home double precision;
 ALTER TABLE predictions ADD COLUMN IF NOT EXISTS kalshi_quoted_utc timestamptz;
+-- Why the model picked this side: log-odds added for the home team by each group of
+-- inputs, plus the regulars each team is missing. Null for backtest and older rows.
+ALTER TABLE predictions ADD COLUMN IF NOT EXISTS drivers jsonb;
 CREATE INDEX IF NOT EXISTS predictions_start_idx ON predictions (start_utc);
 CREATE INDEX IF NOT EXISTS predictions_date_idx ON predictions (game_date);
 
@@ -34,4 +37,16 @@ CREATE TABLE IF NOT EXISTS model_runs (
   n_predicted    integer NOT NULL,
   n_settled      integer NOT NULL,
   coefficients   jsonb NOT NULL
+);
+
+-- The game-day email (web/scripts/send-slate.mjs): one row per day sent, so it goes out once.
+CREATE TABLE IF NOT EXISTS slate_emails (
+  day           date PRIMARY KEY,
+  sent_at       timestamptz NOT NULL DEFAULT now(),
+  broadcast_id  text
+);
+-- Signup rate limit (web/lib/subscribe.ts): a keyed hash of the visitor's address, never the address.
+CREATE TABLE IF NOT EXISTS signup_attempts (
+  visitor  text NOT NULL,
+  at       timestamptz NOT NULL DEFAULT now()
 );

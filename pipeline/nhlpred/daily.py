@@ -19,7 +19,7 @@ import joblib
 import pandas as pd
 
 from . import backtest, data, db, model
-from .features import FEATURES, build_features
+from .features import FEATURES, build_features, expected_lineups
 
 KIND = "logit"
 HORIZON_DAYS = 1  # predict today's and tomorrow's games
@@ -55,12 +55,23 @@ def main() -> None:
         & ~schedule["state"].isin(data.FINAL_STATES) & ~schedule["game_id"].isin(games["game_id"])
     ]
     frame = pd.concat([games, upcoming.reindex(columns=games.columns)], ignore_index=True)
-    feats = build_features(frame)
+    skaters = data.load_skaters()
+    # Tonight's teams get a lineup adjusted for the injury report; history uses
+    # the lineup each team dressed the game before.
+    playing = sorted(set(upcoming["home"]) | set(upcoming["away"]))
+    lineups = expected_lineups(games, skaters, playing, data.load_injuries())
+    expected = {t: v["strength"] for t, v in lineups.items() if v["strength"] is not None}
+    feats = build_features(frame, skaters, expected)
 
     train = feats[feats["home_win"].notna() & feats["home_gd_10"].notna() & feats["away_gd_10"].notna()]
     fitted = model.fit(KIND, train)
     todo = feats[feats["game_id"].isin(upcoming["game_id"])].copy()
     todo["p_home"] = model.predict(KIND, fitted, todo) if len(todo) else []
+    todo["drivers"] = [
+        {**why, "out": {"home": [p["name"] for p in lineups.get(r.home, {}).get("out", [])[:3]],
+                        "away": [p["name"] for p in lineups.get(r.away, {}).get("out", [])[:3]]}}
+        for why, r in zip(model.explain(fitted, todo), todo.itertuples())
+    ] if len(todo) else []
 
     logit = fitted.named_steps["logisticregression"]
     coefs = {f: round(float(c), 4) for f, c in zip(FEATURES, logit.coef_[0])}
@@ -69,7 +80,9 @@ def main() -> None:
 
     print(f"trained on {len(train)} games through {trained_through}; {len(todo)} upcoming")
     for r in todo.itertuples():
-        print(f"  {r.game_date} {r.away:>3} @ {r.home:<3}  P(home)={r.p_home:.3f}  elo_diff={r.elo_diff:+.0f}")
+        out = ", ".join(f"{t} without {', '.join(n)}" for t, n in ((r.away, r.drivers["out"]["away"]), (r.home, r.drivers["out"]["home"])) if n)
+        print(f"  {r.game_date} {r.away:>3} @ {r.home:<3}  P(home)={r.p_home:.3f}  elo_diff={r.elo_diff:+.0f}"
+              f"  roster_diff={r.roster_diff:+.2f}  {out}")
 
     ARTIFACTS.mkdir(parents=True, exist_ok=True)
     joblib.dump({"model": fitted, "features": list(FEATURES), "version": model.MODEL_VERSION,
@@ -82,6 +95,13 @@ def main() -> None:
         backtest.run()
         hist = pd.read_parquet(backtest.OUT / "predictions.parquet")
         print("seeded backtest rows:", db.seed_backtest(conn, hist, model.MODEL_VERSION))
+
+    elif db.backtest_version(conn) not in (None, model.MODEL_VERSION):
+        # The model changed: re-run the walk-forward test so the backtest rows on
+        # the site describe the model that is now live. Live rows are never touched.
+        backtest.run()
+        hist = pd.read_parquet(backtest.OUT / "predictions.parquet")
+        print("refreshed backtest rows:", db.refresh_backtest(conn, hist, model.MODEL_VERSION))
 
     finals = schedule[schedule["state"].isin(data.FINAL_STATES)]
     n_settled = db.settle(conn, finals)

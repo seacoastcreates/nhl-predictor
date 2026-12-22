@@ -27,8 +27,10 @@ fitted on {n_train:,} games through {trained_through}.
 
 - Live predictions and track record: https://nhl.36dunes.com
 - Code: https://github.com/seacoastcreates/nhl-predictor
-- Walk-forward backtest (2017-18 onward, 12,244 games): log loss 0.6658, accuracy 58.9%.
-  On games with a pre-game moneyline the market scores 0.6691 against the model's 0.6736.
+- Walk-forward backtest (2017-18 onward, about 12,200 games): log loss 0.6644, accuracy 59.2%.
+  On games with a pre-game moneyline the market scores 0.6687 against the model's 0.6722.
+- `roster_diff` needs each team's expected lineup, so the model cannot be used from team
+  statistics alone. See `nhlpred/features.py` in the code repository.
 
 `model.joblib` is a dict with `model` (a scikit-learn pipeline), `features` (column
 order), `version`, `trained_through` and `n_train`. It is a pickle: load it only if you

@@ -3,7 +3,7 @@ import { cacheLife } from "next/cache";
 
 const url = process.env.DATABASE_URL ?? "";
 const local = /localhost|127\.0\.0\.1/.test(url);
-const sql = postgres(url, { ssl: local ? false : "require", max: 3, prepare: false, idle_timeout: 20 });
+export const sql = postgres(url, { ssl: local ? false : "require", max: 3, prepare: false, idle_timeout: 20 });
 
 export type Game = {
   game_id: string;
@@ -20,6 +20,13 @@ export type Game = {
   home_win: boolean | null;
   started: boolean;
   source: "live" | "backtest";
+  drivers: Drivers | null;
+};
+
+/** Log-odds each group of inputs adds for the home team, plus the regulars each side is missing. */
+export type Drivers = {
+  rating: number; form10: number; form40: number; goalie: number; rest: number; lineup: number; home: number;
+  out?: { home: string[]; away: string[] };
 };
 
 export type Record = {
@@ -31,6 +38,15 @@ export type Record = {
   market_ll: number | null;
   market_acc: number | null;
   model_acc_mkt: number | null;
+  // Model minus market log loss per game, and the standard error of that mean.
+  gap_mkt: number | null;
+  gap_mkt_se: number | null;
+  // The same comparison against Kalshi's pre-game price.
+  n_kalshi: number;
+  model_ll_kal: number | null;
+  kalshi_ll: number | null;
+  gap_kal: number | null;
+  gap_kal_se: number | null;
 };
 
 export type SeasonRow = { season: number; n: number; model: number; baseline: number; market: number | null };
@@ -40,11 +56,18 @@ const GAME_COLS = sql`
   game_id::text, to_char(game_date, 'YYYY-MM-DD') AS game_date,
   to_char(start_utc AT TIME ZONE 'America/New_York', 'FMHH12:MI AM') AS time_et,
   home, away, p_home, market_p_home, kalshi_p_home, home_score, away_score, overtime, home_win,
-  start_utc <= now() AS started, source`;
+  start_utc <= now() AS started, source, drivers`;
 
 // Log loss of the home-win probability column `p` against the result.
 const ll = (p: ReturnType<typeof sql>) =>
   sql`-avg(CASE WHEN home_win THEN ln(${p}) ELSE ln(1 - ${p}) END)`;
+
+// One game's log loss for the home-win probability column `p`.
+const loss = (p: ReturnType<typeof sql>) => sql`-(CASE WHEN home_win THEN ln(${p}) ELSE ln(1 - ${p}) END)`;
+// Mean and standard error of the model's per-game log loss minus a benchmark's, on games the benchmark priced.
+const gap = (bench: ReturnType<typeof sql>) => sql`avg(${loss(sql`p_home`)} - ${loss(bench)})`;
+const gapSe = (bench: ReturnType<typeof sql>) =>
+  sql`stddev_samp(${loss(sql`p_home`)} - ${loss(bench)}) / sqrt(nullif(count(${bench}), 0))`;
 
 type Where = postgres.Fragment;
 
@@ -57,7 +80,14 @@ async function record(where: Where): Promise<Record> {
            (${ll(sql`p_home`)} FILTER (WHERE market_p_home IS NOT NULL))::float AS model_ll_mkt,
            (${ll(sql`market_p_home`)} FILTER (WHERE market_p_home IS NOT NULL))::float AS market_ll,
            (avg(((market_p_home > 0.5) = home_win)::int) FILTER (WHERE market_p_home IS NOT NULL))::float AS market_acc,
-           (avg(((p_home > 0.5) = home_win)::int) FILTER (WHERE market_p_home IS NOT NULL))::float AS model_acc_mkt
+           (avg(((p_home > 0.5) = home_win)::int) FILTER (WHERE market_p_home IS NOT NULL))::float AS model_acc_mkt,
+           (${gap(sql`market_p_home`)})::float AS gap_mkt,
+           (${gapSe(sql`market_p_home`)})::float AS gap_mkt_se,
+           count(kalshi_p_home)::int AS n_kalshi,
+           (${ll(sql`p_home`)} FILTER (WHERE kalshi_p_home IS NOT NULL))::float AS model_ll_kal,
+           (${ll(sql`kalshi_p_home`)} FILTER (WHERE kalshi_p_home IS NOT NULL))::float AS kalshi_ll,
+           (${gap(sql`kalshi_p_home`)})::float AS gap_kal,
+           (${gapSe(sql`kalshi_p_home`)})::float AS gap_kal_se
     FROM predictions WHERE home_win IS NOT NULL AND ${where}`;
   return r;
 }

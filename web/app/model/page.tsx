@@ -6,7 +6,7 @@ import { DATASET, REPO, pct } from "../ui";
 
 export const metadata: Metadata = {
   title: "How the model works | Open Net",
-  description: "What goes into Open Net's NHL win probabilities: the data, the 18 inputs, the logistic regression and how it was tested.",
+  description: "What goes into Open Net's NHL win probabilities: the data, the 19 inputs, the logistic regression and how it was tested.",
 };
 
 const HF_MODEL = "https://huggingface.co/36Dunes/nhl-win-probability";
@@ -26,6 +26,7 @@ const SINGLE: { [k: string]: string } = {
   away_b2b: "Away team on a back-to-back",
   playoff: "Playoff game",
   season_progress: "How far into the season",
+  roster_diff: "Lineup strength",
 };
 function featureLabel(key: string) {
   if (SINGLE[key]) return SINGLE[key];
@@ -96,17 +97,28 @@ const INPUTS: [string, string, string][] = [
   ["High-danger chance share", "2", "The team's share of the chances from the most dangerous areas of the ice."],
   ["Goaltending above expected", "2", "Goals the goaltending saved compared with what the shots faced should have produced."],
   ["Win rate", "2", "Share of recent games won."],
+  ["Lineup strength", "1", "How productive the skaters each team is expected to dress have been: every skater's points per game over his last 82 games, added up across the lineup."],
   ["Days of rest", "1", "Days since each team last played, capped at seven."],
   ["Back-to-back", "2", "One flag per team for playing on consecutive days."],
   ["Playoff game", "1", "Whether the game is in the playoffs."],
   ["Season progress", "1", "How far into the season the two teams are, from 0 to 1."],
 ];
 
+const REJECTED: [string, string, string][] = [
+  ["Starting goalie, known in advance", "\u22120.0005", "A rating of each goalie's saves above expected, applied to the goalie who really started. A small gain, but the starter is not published before the game."],
+  ["Starting goalie, guessed", "+0.0002", "The same rating, weighted by who started the team's last ten games. No gain."],
+  ["Special teams", "\u22120.0002", "Power-play goals for and against and penalty minutes over 40 games. Goal difference already covers it."],
+  ["Shot share", "0.0000", "Share of shots on goal and of unblocked shot attempts. Expected goals already cover it."],
+  ["Travel and time zones", "+0.0001", "Distance flown since the last game, time zones crossed, length of the road trip."],
+  ["Tuned Elo settings", "\u22120.0001", "Sixty combinations of update speed, home-ice value and season carry-over. The best differed between early and late seasons, a sign of noise."],
+];
+
 const TESTED: [string, string, string, boolean][] = [
   ["Always the historical home-win rate", "0.6905", "53.7%", false],
-  ["Elo rating only", "0.6702", "58.6%", false],
-  ["Gradient boosting (LightGBM)", "0.6684", "58.8%", false],
-  ["Logistic regression (the one that ships)", "0.6658", "58.9%", true],
+  ["Elo rating only", "0.6702", "58.5%", false],
+  ["Gradient boosting (LightGBM)", "0.6676", "58.9%", false],
+  ["Logistic regression without lineup strength (the first version)", "0.6658", "58.9%", false],
+  ["Logistic regression (the one that ships)", "0.6644", "59.2%", true],
 ];
 
 export default function ModelPage() {
@@ -120,9 +132,9 @@ export default function ModelPage() {
 
       <Block title="The short version">
         <p>
-          For each game the model looks at 18 numbers that compare the home team with the away team: how strong each has been
-          over the long run, how well each has played lately, and how rested each is. A logistic regression turns those 18
-          numbers into a probability. It retrains on every completed game since 2013 each time the job runs, so last night&apos;s
+          For each game the model looks at 19 numbers that compare the home team with the away team: how strong each has been
+          over the long run, how well each has played lately, how rested each is, and how good the players in tonight&apos;s
+          expected lineup are. A logistic regression turns those 19 numbers into a probability. It retrains on every completed game since 2013 each time the job runs, so last night&apos;s
           results are already in today&apos;s predictions.
         </p>
       </Block>
@@ -133,17 +145,22 @@ export default function ModelPage() {
           Face, which refreshes once a day. The schedule and the most recent scores come from the NHL&apos;s public API, so
           ratings and rest days stay current between dataset updates. Pre-game moneylines come from the same dataset and from
           the NHL&apos;s partner odds feed. On game day the slate also shows the price on Kalshi, a prediction market, once that
-          game has traded at least 1,000 contracts and both teams are quoted within two cents. It is stored separately and does
-          not count toward the model-versus-market record.
+          game has traded at least 1,000 contracts and both teams are quoted within two cents. It is stored separately from the
+          moneyline and scored as a second benchmark, because the moneyline feed misses about four games in ten.
+        </p>
+        <p>
+          Who dressed for each game, and how many points each skater had, comes from the same dataset&apos;s player table. Who is
+          out tonight comes from ESPN&apos;s injury report, read each hour.
         </p>
         <p>
           Two things in the data needed care. About one in six odds rows was captured after puck drop, and those in-game prices
           look far better than any real forecast, so only prices quoted before the start are used. The shots and hits columns in
-          the team box scores are unusable, so the model relies on goals and the expected-goal measures.
+          the team box scores are unusable, as are its power-play columns, so the model relies on goals and the expected-goal
+          measures. The player table has no rows for 2023-24, so that season carries no lineup information.
         </p>
       </Block>
 
-      <Block title="The 18 inputs">
+      <Block title="The 19 inputs">
         <p>
           Every input is the home team&apos;s value minus the away team&apos;s, apart from the two back-to-back flags and the two
           about the game itself. The form statistics are each measured twice, over a team&apos;s <strong>last 10 games</strong>{" "}
@@ -172,6 +189,30 @@ export default function ModelPage() {
         <p>
           Every input uses only games that started earlier than the one being predicted. A test in the code base changes a
           game&apos;s result and checks that the game&apos;s own inputs do not move.
+        </p>
+      </Block>
+
+      <Block title="Lineup strength">
+        <p>
+          Team statistics describe the team that played last week. They say nothing about a top scorer who was hurt yesterday,
+          or one who returns tonight. Lineup strength is the one input built from players instead of teams.
+        </p>
+        <p>
+          Each skater gets a value: his points per game over his last 82 games, pulled toward a replacement-level 0.25 until he
+          has played enough to judge. A lineup&apos;s strength is the sum over its 18 skaters. In the history the model learns
+          from, a team&apos;s lineup is the one it dressed in its previous game, which is always known before puck drop.
+        </p>
+        <p>
+          For tonight&apos;s games the job goes one step further. It starts from the last game&apos;s lineup, removes anyone
+          ESPN&apos;s injury report lists as out, on injured reserve or suspended, and fills the gaps with regulars who sat out
+          last time. Players listed as day-to-day stay in, since they often dress. The slate names the regulars each team is
+          missing.
+        </p>
+        <p>
+          It is a blunt measure. Points flatter forwards over defencemen and say nothing about goalies. It still improved the
+          backtest more than anything else tried, from 0.6658 to 0.6644, with all of the gain holding up on the games the
+          market priced. Live predictions have used it since December 22, 2026. Earlier live rows came from the first
+          version of the model and stay exactly as they were published.
         </p>
       </Block>
 
@@ -215,7 +256,7 @@ export default function ModelPage() {
       <Block title="How it was tested">
         <p>
           Before going live the model was tested walk-forward. For each season from 2017-18 on, it was trained only on earlier
-          seasons and then asked to predict that season. That gives 12,244 predictions on games it had never seen, which is the
+          seasons and then asked to predict that season. That gives more than 12,000 predictions on games it had never seen, which is the
           backtest shown on the <Link href="/history?source=backtest">history page</Link>.
         </p>
         <p>
@@ -247,18 +288,62 @@ export default function ModelPage() {
           enough signal in a hockey game for the extra flexibility to pay off, so the simpler model ships.
         </p>
         <p>
-          <strong>Against the betting market</strong>, on the 2,705 backtest games with a pre-game moneyline, the market scores
-          0.6691 and the model 0.6736. The market picked 57.9% of winners on those games and the model 56.3%. The market is
-          sharper, which is expected: it prices in everything listed in the next section. The home page tracks that gap on live
-          games.
+          <strong>Against the betting market</strong>, on the 2,700 or so backtest games with a pre-game moneyline, the market
+          scores 0.6687 and the model 0.6722. The market picked 58.0% of winners on those games and the model 57.3%. The market
+          is sharper, which is expected: it prices in everything listed under what the model does not know. The home page
+          tracks that gap on live games.
+        </p>
+        <p>
+          A harder test asks whether the model knows anything the market does not. Blend the two and let the data choose the
+          weights: the market gets 0.89 and the model 0.09. Before lineup strength was added the model&apos;s share was 0.05.
+          So the honest reading is that the market already contains nearly everything the model has to say.
+        </p>
+        <p>
+          <strong>How long until the live record means something?</strong> The model trails the market by about 0.004 of log
+          loss a game, while a single game swings the comparison by about 0.09 either way. A gap that small needs roughly 2,600
+          priced games to stand clear of chance, which is two full seasons. Until then a good or bad month on the home page is
+          mostly luck, and the page says so beside the numbers.
+        </p>
+      </Block>
+
+      <Block title="What was tried and left out">
+        <p>
+          Each idea below was added to the model and run through the same walk-forward test. None moved the log loss by more
+          than the noise between seasons, so none ships. The figures are the change in log loss; negative is better, and
+          anything inside about 0.0005 either way is indistinguishable from nothing.
+        </p>
+        <div className="overflow-x-auto rounded-xl border border-line bg-surface">
+          <table className="tnum w-full min-w-[520px] text-sm leading-6">
+            <thead className="text-left text-xs text-ink-2">
+              <tr className="border-b border-line">
+                <th className="px-4 py-2.5 font-medium">Idea</th>
+                <th className="px-4 py-2.5 text-right font-medium">Change</th>
+                <th className="px-4 py-2.5 font-medium">What happened</th>
+              </tr>
+            </thead>
+            <tbody>
+              {REJECTED.map(([name, change, what]) => (
+                <tr key={name} className="border-b border-line align-top last:border-0">
+                  <td className="px-4 py-2.5 font-medium text-ink">{name}</td>
+                  <td className="whitespace-nowrap px-4 py-2.5 text-right">{change}</td>
+                  <td className="px-4 py-2.5">{what}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <p>
+          The goalie result deserves a note, because the starting goalie is the first thing most people would add. A rating of
+          the goalie who actually started helped a little, and the model would use it if it could. But the NHL&apos;s public
+          feed does not name the starter before the game, and a guess made in the morning from recent starts was worth nothing.
         </p>
       </Block>
 
       <Block title="What it does not know">
         <ul className="grid list-disc gap-1.5 pl-5">
           <li><strong>The starting goalie.</strong> Goaltending enters only as a team&apos;s recent average, so a backup starting tonight is invisible.</li>
-          <li><strong>Injuries, scratches and trades.</strong> A star missing from the lineup shows up only after the team&apos;s results change.</li>
-          <li><strong>Travel and time zones.</strong> Rest days are counted, distance is not.</li>
+          <li><strong>Late scratches and game-time decisions.</strong> The injury report covers players already ruled out. Someone scratched an hour before the game, or a trade made that afternoon, is missed.</li>
+          <li><strong>How much a missing player matters beyond his points.</strong> A shutdown defenceman counts for little in lineup strength.</li>
           <li><strong>Motivation.</strong> A team resting players before the playoffs looks the same as any other.</li>
         </ul>
         <p>
@@ -270,7 +355,8 @@ export default function ModelPage() {
       <Block title="Each day">
         <p>
           A scheduled job runs every hour. It grades any games that have finished, retrains the model on every completed game,
-          predicts today&apos;s and tomorrow&apos;s games, and records the latest market price. A prediction can update until the
+          reads the injury report, predicts today&apos;s and tomorrow&apos;s games, and records the latest market and Kalshi
+          prices. A prediction can update until the
           scheduled start. After that the database refuses the write, so nothing on the{" "}
           <Link href="/history">history page</Link> was edited after the fact.
         </p>
