@@ -1,35 +1,20 @@
 @import "tailwindcss";
 
 :root {
-  color-scheme: light;
-  --page: #f6f5f1;
-  --surface-1: #ffffff;
-  --line: #e4e2dc;
-  --track: #ecebe6;
-  --text-primary: #191919;
-  --text-secondary: #666666;
-  --series-1: #257de0; /* model */
-  --series-2: #f47230; /* market */
-  --series-3: #7a52cc; /* Kalshi */
-  --muted-mark: #9a9a94; /* baseline / reference */
-  --good: #0aac23;
-  --critical: #dc3c3d;
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    color-scheme: dark;
-    --page: #101010;
-    --surface-1: #191919;
-    --line: #2e2e2e;
-    --track: #2a2a2a;
-    --text-primary: #efefef;
-    --text-secondary: #9c9c9c;
-    --series-1: #338ced;
-    --series-2: #e76624;
-    --series-3: #a48af0;
-    --muted-mark: #777777;
-  }
+  color-scheme: dark;
+  --page: #0a0a0b;
+  --surface-1: #151517;
+  --line: #2a2a2e;
+  --track: #26262a;
+  --text-primary: #f4f3ef;
+  --text-secondary: #a5a5a8;
+  --series-1: #4c9bff; /* model */
+  --series-2: #ff7a33; /* market */
+  --series-3: #b89bff; /* Kalshi */
+  --muted-mark: #77777c; /* baseline / reference */
+  --good: #2fce63;
+  --critical: #ff5252;
+  --accent: #ffd23f; /* goal-light yellow: buttons and the picks panel */
 }
 
 @theme inline {
@@ -47,7 +32,9 @@
   --color-critical: var(--critical);
   --font-sans: var(--font-geist-sans);
   --font-mono: var(--font-geist-mono);
-  --font-display: var(--font-barlow);
+  --font-display: var(--font-display-face);
+  --font-serif: var(--font-serif-face);
+  --color-accent: var(--accent);
 }
 
 body {
@@ -58,3 +45,40 @@ body {
 .tnum {
   font-variant-numeric: tabular-nums;
 }
+
+/* Hero rows drift sideways; each row holds its tiles twice so the loop has no seam. */
+@keyframes drift {
+  from { transform: translateX(0); }
+  to { transform: translateX(-50%); }
+}
+.drift {
+  display: flex;
+  width: max-content;
+  animation: drift var(--drift-time, 80s) linear infinite;
+}
+.drift-back { animation-direction: reverse; }
+.hero:hover .drift, .hero:focus-within .drift { animation-play-state: paused; }
+@media (prefers-reduced-motion: reduce) {
+  .drift { animation: none; }
+}
+
+/* Sideways card rail. */
+.rail {
+  display: flex;
+  gap: 0.875rem;
+  overflow-x: auto;
+  scroll-snap-type: x proximity;
+  scrollbar-width: none;
+  padding-bottom: 0.25rem;
+}
+.rail::-webkit-scrollbar { display: none; }
+.rail > * { scroll-snap-align: start; flex: none; }
+
+.label {
+  font-family: var(--font-geist-mono), ui-monospace, monospace;
+  font-size: 0.6875rem;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+select, input { color-scheme: dark; }

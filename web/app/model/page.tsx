@@ -124,7 +124,7 @@ const TESTED: [string, string, string, boolean][] = [
 export default function ModelPage() {
   return (
     <main className="mx-auto w-full max-w-3xl px-5 pb-20 pt-10">
-      <h1 className="text-3xl font-semibold tracking-tight sm:text-4xl">How the model works</h1>
+      <h1 className="font-display text-3xl leading-tight sm:text-5xl">How the model works</h1>
       <p className="mt-3 text-ink-2">
         Open Net gives every NHL game one number: the chance the home team wins, with overtime and shootouts counted. This page
         explains where that number comes from, how it was tested and what it cannot see.

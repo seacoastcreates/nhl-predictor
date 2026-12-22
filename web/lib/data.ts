@@ -158,6 +158,65 @@ export async function getHistory(f: HistoryFilter) {
            seasons: seasons.map((r) => r.season), teams: teams.map((r) => r.team) };
 }
 
+export const PAPER_STAKE = 100; // dollars per game
+export const PAPER_BIG_GAP = 0.05;
+const PAPER_FEE = 0.07; // Kalshi's taker fee: 7% of price x (1 - price), per contract
+
+export type PaperBet = {
+  game_id: string;
+  game_date: string;
+  home: string;
+  away: string;
+  side: string;
+  model_p: number;
+  price: number;
+  won: boolean | null;
+  pnl: number | null;
+};
+export type PaperSummary = { n: number; wins: number; pnl: number; n_big: number; wins_big: number; pnl_big: number; open: number };
+
+/**
+ * A paper bet on every live game that had a Kalshi price: back whichever team the model
+ * rates higher than Kalshi does, at Kalshi's last pre-game price plus the trading fee.
+ */
+export async function getPaperBets() {
+  "use cache";
+  cacheLife("minutes");
+
+  const bets = sql`
+    SELECT *, CASE WHEN won THEN ${PAPER_STAKE}::float8 * (1 / cost - 1) WHEN NOT won THEN -(${PAPER_STAKE}::float8) END AS pnl
+    FROM (
+      SELECT *, price + ${PAPER_FEE}::float8 * price * (1 - price) AS cost, (side_home = home_win) AS won
+      FROM (
+        SELECT game_id, game_date, start_utc, home, away, home_win,
+               p_home > kalshi_p_home AS side_home,
+               abs(p_home - kalshi_p_home) AS gap,
+               CASE WHEN p_home > kalshi_p_home THEN p_home ELSE 1 - p_home END AS model_p,
+               CASE WHEN p_home > kalshi_p_home THEN kalshi_p_home ELSE 1 - kalshi_p_home END AS price
+        FROM predictions
+        WHERE source = 'live' AND kalshi_p_home IS NOT NULL AND start_utc <= now()
+      ) a
+    ) b`;
+
+  const [rows, summary] = await Promise.all([
+    sql<PaperBet[]>`
+      SELECT game_id::text, to_char(game_date, 'YYYY-MM-DD') AS game_date, home, away,
+             CASE WHEN side_home THEN home ELSE away END AS side,
+             model_p::float AS model_p, price::float AS price, won, pnl::float AS pnl
+      FROM (${bets}) t ORDER BY start_utc DESC, game_id DESC LIMIT 25`,
+    sql<PaperSummary[]>`
+      SELECT count(won)::int AS n,
+             count(*) FILTER (WHERE won)::int AS wins,
+             coalesce(sum(pnl), 0)::float AS pnl,
+             count(won) FILTER (WHERE gap >= ${PAPER_BIG_GAP}::float8)::int AS n_big,
+             count(*) FILTER (WHERE won AND gap >= ${PAPER_BIG_GAP}::float8)::int AS wins_big,
+             coalesce(sum(pnl) FILTER (WHERE gap >= ${PAPER_BIG_GAP}::float8), 0)::float AS pnl_big,
+             count(*) FILTER (WHERE won IS NULL)::int AS open
+      FROM (${bets}) t`,
+  ]);
+  return { rows: [...rows], summary: { ...summary[0] } };
+}
+
 export type ModelRun = { run_at: string; n_train: number; trained_through: string; coefficients: { [k: string]: number } };
 
 /** The most recent training run, with the fitted weights. */

@@ -2,8 +2,8 @@ import type { Metadata } from "next";
 import Form from "next/form";
 import Link from "next/link";
 import { Suspense } from "react";
-import { HISTORY_PAGE_SIZE, getHistory, type HistoryFilter } from "@/lib/data";
-import { ResultsTable, Tile, pct, seasonLabel } from "../ui";
+import { HISTORY_PAGE_SIZE, PAPER_BIG_GAP, PAPER_STAKE, getHistory, getPaperBets, type HistoryFilter } from "@/lib/data";
+import { ResultsTable, Section, Tile, pct, seasonLabel, shortDate } from "../ui";
 
 export const metadata: Metadata = {
   title: "Prediction history | Open Net",
@@ -50,7 +50,7 @@ async function History({ searchParams }: { searchParams: Promise<Params> }) {
 
   return (
     <>
-      <Form action="/history" className="mt-8 flex flex-wrap items-end gap-3">
+      <Form action="/history" className="mt-4 flex flex-wrap items-end gap-3">
         <label className="grid gap-1 text-xs text-ink-2">
           Source
           <select name="source" defaultValue={f.source ?? ""} className={field}>
@@ -114,10 +114,70 @@ async function History({ searchParams }: { searchParams: Promise<Params> }) {
   );
 }
 
+const money = (v: number) => `${v < 0 ? "\u2212" : "+"}$${Math.abs(Math.round(v)).toLocaleString()}`;
+
+async function PaperBets() {
+  const { rows, summary: s } = await getPaperBets();
+  const big = `${Math.round(PAPER_BIG_GAP * 100)} points`;
+
+  return (
+    <Section
+      title="Paper bets against Kalshi"
+      sub={`Would acting on the model have made money? For every game with a Kalshi price, this places a pretend $${PAPER_STAKE} on whichever team the model rates higher than Kalshi does, at Kalshi's last price before puck drop plus its trading fee. No real money is involved.`}>
+      {s.n > 0 ? (
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+          <Tile label="Paper record" value={`${s.wins}-${s.n - s.wins}`} note={`${s.n.toLocaleString()} graded bets${s.open ? `, ${s.open} awaiting a result` : ""}`} />
+          <Tile label={`Net at $${PAPER_STAKE} a game`} value={money(s.pnl)} note={`$${(s.n * PAPER_STAKE).toLocaleString()} staked in total`} />
+          <Tile label="Return on stake" value={`${s.pnl < 0 ? "\u2212" : "+"}${pct(Math.abs(s.pnl) / (s.n * PAPER_STAKE), 1)}`}
+            note="After fees. Fewer than a few hundred bets is mostly luck" />
+          <Tile label={`Gaps of ${big} or more`} value={s.n_big ? `${s.wins_big}-${s.n_big - s.wins_big}` : "n/a"}
+            note={s.n_big ? `${money(s.pnl_big)} on the games where model and Kalshi disagreed most` : "No graded bets with a gap this large yet"} />
+        </div>
+      ) : (
+        <p className="rounded-xl border border-dashed border-line p-4 text-sm text-ink-2">
+          {s.open
+            ? `${s.open} paper ${s.open === 1 ? "bet is" : "bets are"} placed and awaiting a result. Bets are graded the morning after each game.`
+            : "No paper bets yet. The first ones are placed when the next slate with Kalshi prices starts."}
+        </p>
+      )}
+
+      {rows.length > 0 && (
+        <div className="mt-3 overflow-x-auto rounded-xl border border-line bg-surface">
+          <table className="tnum w-full min-w-[600px] text-sm">
+            <thead className="text-left text-xs text-ink-2">
+              <tr className="border-b border-line">
+                {["Date", "Game", "Bet", "Model", "Kalshi price", "Result", "Profit"].map((h) => (
+                  <th key={h} className="px-4 py-2.5 font-medium">{h}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((b) => (
+                <tr key={b.game_id} className="border-b border-line last:border-0">
+                  <td className="whitespace-nowrap px-4 py-2.5 text-ink-2">{shortDate(b.game_date, true)}</td>
+                  <td className="px-4 py-2.5">{b.away} @ {b.home}</td>
+                  <td className="px-4 py-2.5 font-medium">{b.side}</td>
+                  <td className="px-4 py-2.5">{pct(b.model_p)}</td>
+                  <td className="px-4 py-2.5 text-ink-2">{Math.round(b.price * 100)}¢</td>
+                  <td className="px-4 py-2.5">
+                    {b.won === null ? <span className="text-xs text-ink-2">Awaiting result</span> : b.won ? "Won" : "Lost"}
+                  </td>
+                  <td className={`px-4 py-2.5 ${b.pnl === null ? "text-ink-2" : "font-medium"}`}>{b.pnl === null ? "n/a" : money(b.pnl)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {rows.length > 0 && <p className="mt-2 text-xs text-ink-2">The 25 most recent paper bets. This is a record of the model, not betting advice.</p>}
+    </Section>
+  );
+}
+
 export default function HistoryPage({ searchParams }: PageProps<"/history">) {
   return (
-    <main className="mx-auto w-full max-w-5xl px-5 pb-20 pt-10">
-      <h1 className="text-3xl font-semibold tracking-tight sm:text-4xl">Prediction history</h1>
+    <main className="mx-auto w-full max-w-6xl px-5 pb-20 pt-10">
+      <h1 className="font-display text-3xl leading-tight sm:text-5xl">Prediction history</h1>
       <p className="mt-3 max-w-2xl text-ink-2">
         Every prediction the model has made, newest first, with the final score and what the betting market said. A game appears
         here once it starts, which is the moment its prediction locks.
@@ -128,6 +188,11 @@ export default function HistoryPage({ searchParams }: PageProps<"/history">) {
         predicted by a model trained only on earlier seasons. <Link href="/model" className="underline">How the model works</Link>.
       </p>
 
+      <Suspense fallback={null}>
+        <PaperBets />
+      </Suspense>
+
+      <h2 className="mt-12 text-lg font-semibold tracking-tight">All predictions</h2>
       <Suspense fallback={<p className="mt-8 text-sm text-ink-2">Loading predictions…</p>}>
         <History searchParams={searchParams} />
       </Suspense>

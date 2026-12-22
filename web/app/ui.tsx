@@ -1,5 +1,6 @@
 import Link from "next/link";
 import type { Game } from "@/lib/data";
+import { PicksPanel, TeamSearch } from "./picks";
 
 export const REPO = "https://github.com/seacoastcreates/nhl-predictor";
 export const DATASET = "https://huggingface.co/datasets/jjerlee/nhl-analytics";
@@ -18,29 +19,33 @@ export const seasonLabel = (s: number) => `${String(s).slice(0, 4)}-${String(s).
 export function Mark({ size = 36 }: { size?: number }) {
   return (
     <svg width={size} height={size} viewBox="0 0 64 64" aria-hidden className="shrink-0">
-      <rect width="64" height="64" rx="14" fill="#257de0" />
-      <path d="M15 48V25a6 6 0 0 1 6-6h22a6 6 0 0 1 6 6v23" fill="none" stroke="#fff" strokeWidth="6" strokeLinecap="round" strokeLinejoin="round" />
+      <rect width="64" height="64" rx="14" fill="#ffd23f" />
+      <path d="M15 48V25a6 6 0 0 1 6-6h22a6 6 0 0 1 6 6v23" fill="none" stroke="#111" strokeWidth="6" strokeLinecap="round" strokeLinejoin="round" />
       <ellipse cx="32" cy="43" rx="9" ry="4.5" fill="#191919" />
     </svg>
   );
 }
 
 export function SiteHeader() {
-  const link = "rounded-md px-2.5 py-1.5 text-ink-2 hover:bg-track hover:text-ink";
+  const link = "rounded-full px-3 py-1.5 text-ink-2 hover:bg-track hover:text-ink";
   return (
-    <header className="border-b border-line">
-      <div className="mx-auto flex w-full max-w-5xl flex-wrap items-center justify-between gap-x-6 gap-y-2 px-5 py-4">
-        <Link href="/" className="flex items-center gap-3" aria-label="Open Net home">
-          <Mark size={44} />
-          <span className="font-display text-[2.6rem] font-bold uppercase leading-none tracking-wide">
-            Open <span className="text-model">Net</span>
+    <header className="z-30 border-b border-line bg-page/95 backdrop-blur sm:sticky sm:top-0">
+      <div className="mx-auto flex w-full max-w-6xl flex-wrap items-center gap-x-4 gap-y-3 px-5 py-3 sm:h-16 sm:flex-nowrap sm:py-0">
+        <Link href="/" className="flex items-center gap-2.5" aria-label="Open Net home">
+          <Mark size={38} />
+          <span className="font-display text-2xl uppercase leading-none">
+            Open <span className="text-accent">Net</span>
           </span>
         </Link>
-        <nav className="-mx-2.5 flex items-center gap-1 text-sm font-medium">
+        <nav className="order-3 flex w-full items-center gap-0.5 text-sm font-medium sm:order-none sm:ml-2 sm:w-auto">
           <Link href="/" className={link}>Today</Link>
           <Link href="/history" className={link}>History</Link>
           <Link href="/model" className={link}>The model</Link>
         </nav>
+        <div className="ml-auto flex items-center gap-2.5">
+          <div className="hidden md:block"><TeamSearch /></div>
+          <PicksPanel />
+        </div>
       </div>
     </header>
   );
@@ -61,12 +66,12 @@ function DunesMark() {
 export function SiteFooter() {
   return (
     <footer className="border-t border-line">
-      <div className="mx-auto flex w-full max-w-5xl flex-wrap items-center justify-between gap-3 px-5 py-6 text-sm text-ink-2">
+      <div className="mx-auto flex w-full max-w-6xl flex-wrap items-center justify-between gap-3 px-5 py-6 text-sm text-ink-2">
         <a href="https://36dunes.com" className="inline-flex items-center gap-2 font-medium text-ink hover:underline">
           <DunesMark />
           36 Dunes
         </a>
-        <span className="text-xs">A forecasting project, not betting advice.</span>
+        <span className="label">A forecasting project, not betting advice.</span>
       </div>
     </footer>
   );
@@ -85,22 +90,29 @@ export function Verdict({ g }: { g: Pick<Game, "home_win" | "p_home"> }) {
   );
 }
 
-export function Tile({ label, value, note }: { label: string; value: string; note: string }) {
+/** A number with its label. `tone` paints the tile as a colour block; without it the tile is a quiet card. */
+export function Tile({ label, value, note, tone }: { label: string; value: string; note: string; tone?: { bg: string; ink: string } }) {
   return (
-    <div className="rounded-xl border border-line bg-surface p-4">
-      <div className="text-xs text-ink-2">{label}</div>
-      <div className="tnum mt-1 text-2xl font-semibold tracking-tight">{value}</div>
-      <div className="mt-1 text-xs text-ink-2">{note}</div>
+    <div className={`rounded-2xl p-4 ${tone ? "" : "border border-line bg-surface"}`} style={tone ? { background: tone.bg, color: tone.ink } : undefined}>
+      <div className={`label ${tone ? "opacity-80" : "text-ink-2"}`}>{label}</div>
+      <div className="tnum mt-2 font-display text-[1.7rem] leading-none">{value}</div>
+      <div className={`mt-2 text-xs leading-5 ${tone ? "opacity-85" : "text-ink-2"}`}>{note}</div>
     </div>
   );
 }
 
-export function Section({ title, sub, children }: { title: string; sub?: string; children: React.ReactNode }) {
+export const TONES = {
+  white: { bg: "#f4f3ef", ink: "#111" }, blue: { bg: "#2f6bff", ink: "#fff" }, orange: { bg: "#e8412c", ink: "#fff" },
+  purple: { bg: "#7d4bd6", ink: "#fff" }, green: { bg: "#159a62", ink: "#fff" }, yellow: { bg: "#ffd23f", ink: "#111" },
+  teal: { bg: "#0e8f93", ink: "#fff" }, pink: { bg: "#e85a9b", ink: "#111" },
+};
+
+export function Section({ title, sub, id, children }: { title: string; sub?: string; id?: string; children: React.ReactNode }) {
   return (
-    <section className="mt-12">
-      <h2 className="text-lg font-semibold tracking-tight">{title}</h2>
-      {sub && <p className="mt-1 max-w-2xl text-sm text-ink-2">{sub}</p>}
-      <div className="mt-4">{children}</div>
+    <section id={id} className="mt-14 scroll-mt-32">
+      <h2 className="font-display text-2xl leading-tight sm:text-3xl">{title}</h2>
+      {sub && <p className="mt-2 max-w-2xl text-sm leading-6 text-ink-2">{sub}</p>}
+      <div className="mt-5">{children}</div>
     </section>
   );
 }
@@ -108,9 +120,9 @@ export function Section({ title, sub, children }: { title: string; sub?: string;
 /** One row per game: date, matchup, score, pick, market, result, source. */
 export function ResultsTable({ games, year = false }: { games: Game[]; year?: boolean }) {
   return (
-    <div className="overflow-x-auto rounded-xl border border-line bg-surface">
+    <div className="overflow-x-auto rounded-2xl border border-line bg-surface">
       <table className="tnum w-full min-w-[600px] text-sm">
-        <thead className="text-left text-xs text-ink-2">
+        <thead className="label text-left text-ink-2">
           <tr className="border-b border-line">
             {["Date", "Game", "Score", "Model pick", "Market", "Result", "Source"].map((h) => (
               <th key={h} className="px-4 py-2.5 font-medium">{h}</th>
